@@ -49,5 +49,7 @@ jobs:
         run: make install
       - name: Lint
         run: make lint
+      - name: Migrate
+        run: uv run alembic upgrade head
       - name: Test
         run: make test

@@ -7,6 +7,7 @@ drop a throwaway `jot_test_<random>` database, so a dev database is never touche
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 
 import pytest
 from alembic import command
@@ -18,10 +19,19 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from jot_api.config import get_settings
 from jot_api.db import create_engine, create_sessionmaker
 
+ALEMBIC_INI = Path(__file__).resolve().parent.parent / "alembic.ini"
+
 
 @pytest.fixture(scope="session")
 def anyio_backend() -> str:
     return "asyncio"
+
+
+@pytest.fixture(scope="session")
+def alembic_config() -> Config:
+    config = Config(ALEMBIC_INI)
+    config.attributes["configure_logger"] = False
+    return config
 
 
 async def _admin(server_url: str, statement: str) -> None:
@@ -34,7 +44,7 @@ async def _admin(server_url: str, statement: str) -> None:
 
 
 @pytest.fixture(scope="session")
-def database_url() -> Iterator[str]:
+def database_url(alembic_config: Config) -> Iterator[str]:
     """URL of a fresh database with all migrations applied; dropped after the session."""
     server_url = make_url(get_settings().database_url)
     name = f"jot_test_{uuid.uuid4().hex[:12]}"
@@ -43,10 +53,8 @@ def database_url() -> Iterator[str]:
 
     asyncio.run(_admin(admin_url, f'CREATE DATABASE "{name}"'))
     try:
-        config = Config("alembic.ini")
-        config.set_main_option("sqlalchemy.url", test_url.replace("%", "%%"))
-        config.attributes["configure_logger"] = False
-        command.upgrade(config, "head")
+        alembic_config.set_main_option("sqlalchemy.url", test_url.replace("%", "%%"))
+        command.upgrade(alembic_config, "head")
         yield test_url
     finally:
         asyncio.run(_admin(admin_url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))

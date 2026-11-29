@@ -33,5 +33,6 @@ def get_sessionmaker() -> async_sessionmaker[AsyncSession]:
 
 async def get_session() -> AsyncIterator[AsyncSession]:
     """FastAPI dependency yielding one session per request."""
-    async with get_sessionmaker()() as session:
+    make_session = get_sessionmaker()
+    async with make_session() as session:
         yield session

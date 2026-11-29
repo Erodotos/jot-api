@@ -1,7 +1,10 @@
+from pathlib import Path
+
 import pytest
 
 from jot_api.config import Settings
 
+ENV_EXAMPLE = Path(__file__).resolve().parent.parent / ".env.example"
 DB_URL = "postgresql+asyncpg://jot:jot@localhost:5432/jot"
 
 
@@ -45,7 +48,7 @@ def test_database_url_is_required(env: pytest.MonkeyPatch) -> None:
 
 
 def test_env_example_documents_every_setting() -> None:
-    with open(".env.example") as f:
+    with ENV_EXAMPLE.open() as f:
         lines = [line.strip() for line in f if line.strip() and not line.startswith("#")]
     keys = {line.split("=", 1)[0] for line in lines}
 

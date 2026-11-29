@@ -21,8 +21,10 @@ async def test_session_uses_a_fresh_test_database(db_session: AsyncSession) -> N
     assert name.startswith("jot_test_")
 
 
-async def test_migrations_are_applied_up_to_head(db_session: AsyncSession) -> None:
-    head = ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
+async def test_migrations_are_applied_up_to_head(
+    db_session: AsyncSession, alembic_config: Config
+) -> None:
+    head = ScriptDirectory.from_config(alembic_config).get_current_head()
     applied = (await db_session.execute(text("SELECT version_num FROM alembic_version"))).scalar()
 
     assert head is not None

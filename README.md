@@ -15,7 +15,7 @@ make test
 The API and its tests need Postgres 16 (no SQLite, ADR 0004). A throwaway container matching
 `.env.example` (dev-only credentials):
 ```bash
-docker run -d --name jot-test-db -p 5432:5432 \
+docker run -d --name jot-db -p 5432:5432 \
   -e POSTGRES_USER=jot -e POSTGRES_PASSWORD=jot -e POSTGRES_DB=jot postgres:16-alpine
 uv run alembic upgrade head   # apply migrations to DATABASE_URL
 ```
