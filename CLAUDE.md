@@ -40,3 +40,17 @@ Every command runs through `make`, so the skills and CI work the same for any st
 
 ## Repo facts
 Profile: generic · Planning repo: `Erodotos/jot-planning` · Kit: 0.1.0
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues in this repo, via `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Kit labels: `kind:bug`, `needs-human`, `ready-for-agent`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context; ADRs in `docs/decisions/` here and in the planning repo. See `docs/agents/domain.md`.
