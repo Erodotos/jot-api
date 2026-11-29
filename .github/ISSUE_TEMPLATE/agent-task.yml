@@ -1,0 +1,44 @@
+name: Task
+description: Planned work from a spec. Usually created by the planner's tasks-to-issues skill.
+labels: ["kind:task"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What should be true when this is done, in one or two sentences.
+    validations:
+      required: true
+  - type: input
+    id: spec
+    attributes:
+      label: Spec
+      description: Link to the spec in the planning repo.
+      placeholder: https://github.com/OWNER/PRODUCT-planning/blob/main/specs/001-feature/spec.md
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: Checkable statements. Each one should become a test.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: contract
+    attributes:
+      label: Contract sections and ADRs
+      description: Parts of the API contract and decisions this touches.
+  - type: textarea
+    id: deps
+    attributes:
+      label: Dependencies
+      description: One per line, as "blocked by #n" or "blocked by owner/repo#n".
+  - type: markdown
+    attributes:
+      value: |
+        **Definition of Done:** tests added and passing, CI green, docs/ADRs updated if affected,
+        PR closes this issue, no unrelated changes. An agent starts only after the owner adds
+        `ready-for-agent`.

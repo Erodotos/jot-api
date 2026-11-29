@@ -1,0 +1,34 @@
+# The CI contract: every PR runs install, lint and test through make.
+# bootstrap-repo replaces the toolchain step below with the setup the stack needs
+# (for example actions/setup-node, actions/setup-python, actions/setup-go).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      # kit:toolchain - replaced by bootstrap-repo
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6
+      - name: Install
+        run: make install
+      - name: Lint
+        run: make lint
+      - name: Test
+        run: make test
