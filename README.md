@@ -11,6 +11,19 @@ make run
 make test
 ```
 
+### Local database
+The API and its tests need Postgres 16 (no SQLite, ADR 0004). A throwaway container matching
+`.env.example` (dev-only credentials):
+```bash
+docker run -d --name jot-db -p 5432:5432 \
+  -e POSTGRES_USER=jot -e POSTGRES_PASSWORD=jot -e POSTGRES_DB=jot postgres:16-alpine
+uv run alembic upgrade head   # apply migrations to DATABASE_URL
+```
+`make test` does not touch the `DATABASE_URL` database's contents: each test run creates a fresh
+`jot_test_<random>` database on the same server, migrates it to head and drops it afterwards.
+
+New migration: `uv run alembic revision -m "<what>"` (add `--autogenerate` once models exist).
+
 ## Contributing
 Work happens through issues labeled `ready-for-agent`. See `CLAUDE.md` for the rules agents and
 people follow, and the planning repo's `ONBOARDING.md` for the whole flow.

@@ -19,6 +19,25 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: jot
+          POSTGRES_PASSWORD: jot
+          POSTGRES_DB: jot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U jot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # CI-only throwaway values; tests create their own jot_test_* database on this server.
+      DATABASE_URL: postgresql+asyncpg://jot:jot@localhost:5432/jot
+      APP_ORIGINS: http://localhost:8080,http://localhost:5173
+      COOKIE_SECURE: "false"
     steps:
       - uses: actions/checkout@v4
       # kit:toolchain - replaced by bootstrap-repo
@@ -30,5 +49,7 @@ jobs:
         run: make install
       - name: Lint
         run: make lint
+      - name: Migrate
+        run: uv run alembic upgrade head
       - name: Test
         run: make test
