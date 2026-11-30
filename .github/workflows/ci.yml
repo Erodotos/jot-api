@@ -49,6 +49,13 @@ jobs:
         run: make install
       - name: Lint
         run: make lint
+      - name: Check out the pinned contract
+        # Erodotos/jot-planning at CONTRACT_REF, beside this repo, for tests/contract.
+        run: |
+          git init -q ../jot-planning
+          git -C ../jot-planning fetch -q --depth 1 \
+            https://github.com/Erodotos/jot-planning.git "$(cat CONTRACT_REF)"
+          git -C ../jot-planning checkout -q FETCH_HEAD
       - name: Migrate
         run: uv run alembic upgrade head
       - name: Test
