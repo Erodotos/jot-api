@@ -312,6 +312,7 @@ async def test_invalid_email_message_does_not_echo_the_password(
     response = await _signup(client, "nope", PASSWORD)
 
     assert response.status_code == 422
+    assert response.json()["error"]["fields"] == {"email": "Enter a valid email address."}
     assert PASSWORD not in response.text
 
 

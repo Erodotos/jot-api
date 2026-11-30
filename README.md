@@ -41,7 +41,9 @@ issues a 32-byte random token as the `jot_session` cookie (HttpOnly, SameSite=La
 Secure per `COOKIE_SECURE`) and stores only its SHA-256 in `sessions.token_hash`; look a cookie
 up with `hash_token(token)`. Emails are trimmed and lower-cased before they reach the database,
 which also enforces that form. Routes read settings through `Depends(get_settings)`;
-`create_app(settings)` points that dependency at the settings it is given.
+`create_app(settings)` points that dependency at the settings it is given. The database session
+(`db.get_session`) still uses the environment's `DATABASE_URL`, so tests override `get_session`
+too (see `tests/integration/test_signup.py`).
 
 ## Contributing
 Work happens through issues labeled `ready-for-agent`. See `CLAUDE.md` for the rules agents and
