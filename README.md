@@ -26,6 +26,16 @@ New migration: `uv run alembic revision --autogenerate -m "<what>"`, then review
 file. Register a new models module in `src/jot_api/models.py` so autogenerate sees it;
 `tests/test_migrations.py` fails if migrations and models drift apart.
 
+## API contract
+`CONTRACT_REF` pins the commit of `Erodotos/jot-planning` whose `docs/openapi.yaml` this API
+implements. `tests/contract/test_openapi.py` compares the app's paths, methods and response
+status codes with that file, read with `git show <CONTRACT_REF>:docs/openapi.yaml` from a clone at
+`../jot-planning` (or `JOT_PLANNING_DIR`). Without a clone the test is skipped locally; in CI it
+fails. Routes not built yet are listed in its `PENDING` set: remove a route from it when you build
+it. To move to a newer contract, change `CONTRACT_REF` in its own PR. Status codes must match
+exactly, and FastAPI adds a `422` to any operation with parameters or a body: where the contract
+lists no `422`, the route must not advertise one.
+
 ## Errors and the request guard
 `src/jot_api/errors.py` makes every error body match the contract's
 `{"error": {"code", "message", "fields"?}}`. In a route, `raise ApiError(status, code, message)`
