@@ -6,9 +6,9 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy.engine import Connection
 
-import jot_api.auth.models  # noqa: F401  (registers the auth tables on Base.metadata)
 from jot_api.config import get_settings
-from jot_api.db import Base, create_engine
+from jot_api.db import create_engine
+from jot_api.models import Base
 
 config = context.config
 

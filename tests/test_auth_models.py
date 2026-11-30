@@ -138,11 +138,12 @@ async def test_deleting_a_user_deletes_their_sessions(db_session: AsyncSession) 
 
 
 async def test_sessions_user_id_is_indexed(db_session: AsyncSession) -> None:
-    indexed = await db_session.scalar(
+    indexed_columns = await db_session.scalars(
         text(
-            "SELECT count(*) FROM pg_indexes WHERE tablename = 'sessions' "
-            "AND indexdef LIKE '%(user_id)%'"
+            "SELECT a.attname FROM pg_index i "
+            "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] "
+            "WHERE i.indrelid = 'sessions'::regclass AND i.indnatts = 1"
         )
     )
 
-    assert indexed == 1
+    assert "user_id" in indexed_columns.all()

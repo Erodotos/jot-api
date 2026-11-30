@@ -23,8 +23,8 @@ uv run alembic upgrade head   # apply migrations to DATABASE_URL
 `jot_test_<random>` database on the same server, migrates it to head and drops it afterwards.
 
 New migration: `uv run alembic revision --autogenerate -m "<what>"`, then review the generated
-file. A new models module must be imported in `alembic/env.py` (and `tests/test_migrations.py`)
-so autogenerate sees it; `tests/test_migrations.py` fails if migrations and models drift apart.
+file. Register a new models module in `src/jot_api/models.py` so autogenerate sees it;
+`tests/test_migrations.py` fails if migrations and models drift apart.
 
 ## Contributing
 Work happens through issues labeled `ready-for-agent`. See `CLAUDE.md` for the rules agents and

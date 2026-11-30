@@ -1,7 +1,8 @@
-"""Test harness: one fresh Postgres database per test session, migrated to head.
+"""Test harness: throwaway Postgres databases, so a dev database is never touched.
 
 The server comes from DATABASE_URL (env or `.env`). Its database is used only to create and
-drop a throwaway `jot_test_<random>` database, so a dev database is never touched.
+drop `jot_test_<random>` databases: one per test session, migrated to head, for most tests,
+and one per migration test, left empty for the test to migrate itself.
 """
 
 import asyncio
@@ -28,11 +29,18 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-@pytest.fixture(scope="session")
-def alembic_config() -> Config:
+def _alembic_config(url: str | None = None) -> Config:
+    """Alembic config for the database at `url` (settings' DATABASE_URL when None)."""
     config = Config(ALEMBIC_INI)
     config.attributes["configure_logger"] = False
+    if url is not None:
+        config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     return config
+
+
+@pytest.fixture(scope="session")
+def alembic_config() -> Config:
+    return _alembic_config()
 
 
 async def _admin(server_url: str, statement: str) -> None:
@@ -45,7 +53,7 @@ async def _admin(server_url: str, statement: str) -> None:
 
 
 @contextmanager
-def empty_database() -> Iterator[str]:
+def _empty_database() -> Iterator[str]:
     """URL of a new, empty `jot_test_*` database on the DATABASE_URL server; dropped on exit."""
     server_url = make_url(get_settings().database_url)
     name = f"jot_test_{uuid.uuid4().hex[:12]}"
@@ -60,18 +68,17 @@ def empty_database() -> Iterator[str]:
 
 
 @pytest.fixture
-def unmigrated_database_url() -> Iterator[str]:
-    """URL of a fresh database with no migrations applied, for migration tests."""
-    with empty_database() as test_url:
-        yield test_url
+def unmigrated_alembic_config() -> Iterator[Config]:
+    """Alembic config for a fresh database with no migrations applied, for migration tests."""
+    with _empty_database() as test_url:
+        yield _alembic_config(test_url)
 
 
 @pytest.fixture(scope="session")
-def database_url(alembic_config: Config) -> Iterator[str]:
+def database_url() -> Iterator[str]:
     """URL of a fresh database with all migrations applied; dropped after the session."""
-    with empty_database() as test_url:
-        alembic_config.set_main_option("sqlalchemy.url", test_url.replace("%", "%%"))
-        command.upgrade(alembic_config, "head")
+    with _empty_database() as test_url:
+        command.upgrade(_alembic_config(test_url), "head")
         yield test_url
 
 
