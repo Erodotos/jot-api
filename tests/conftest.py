@@ -7,6 +7,7 @@ drop a throwaway `jot_test_<random>` database, so a dev database is never touche
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -43,9 +44,9 @@ async def _admin(server_url: str, statement: str) -> None:
         await engine.dispose()
 
 
-@pytest.fixture(scope="session")
-def database_url(alembic_config: Config) -> Iterator[str]:
-    """URL of a fresh database with all migrations applied; dropped after the session."""
+@contextmanager
+def empty_database() -> Iterator[str]:
+    """URL of a new, empty `jot_test_*` database on the DATABASE_URL server; dropped on exit."""
     server_url = make_url(get_settings().database_url)
     name = f"jot_test_{uuid.uuid4().hex[:12]}"
     test_url = server_url.set(database=name).render_as_string(hide_password=False)
@@ -53,11 +54,25 @@ def database_url(alembic_config: Config) -> Iterator[str]:
 
     asyncio.run(_admin(admin_url, f'CREATE DATABASE "{name}"'))
     try:
-        alembic_config.set_main_option("sqlalchemy.url", test_url.replace("%", "%%"))
-        command.upgrade(alembic_config, "head")
         yield test_url
     finally:
         asyncio.run(_admin(admin_url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+
+
+@pytest.fixture
+def unmigrated_database_url() -> Iterator[str]:
+    """URL of a fresh database with no migrations applied, for migration tests."""
+    with empty_database() as test_url:
+        yield test_url
+
+
+@pytest.fixture(scope="session")
+def database_url(alembic_config: Config) -> Iterator[str]:
+    """URL of a fresh database with all migrations applied; dropped after the session."""
+    with empty_database() as test_url:
+        alembic_config.set_main_option("sqlalchemy.url", test_url.replace("%", "%%"))
+        command.upgrade(alembic_config, "head")
+        yield test_url
 
 
 @pytest.fixture
