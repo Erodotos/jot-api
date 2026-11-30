@@ -39,7 +39,6 @@ class Operation(NamedTuple):
 
 # Contract operations the app does not serve yet. Remove each one as its route lands.
 PENDING: set[Operation] = {
-    Operation("POST", "/auth/signup"),
     Operation("POST", "/auth/login"),
     Operation("POST", "/auth/logout"),
     Operation("GET", "/me"),

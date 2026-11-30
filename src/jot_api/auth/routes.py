@@ -56,7 +56,12 @@ def _violated_constraint(exc: IntegrityError) -> str | None:
     return getattr(exc.orig.__cause__, "constraint_name", None) if exc.orig else None
 
 
-@router.post("/signup", status_code=201, response_model=UserOut)
+@router.post(
+    "/signup",
+    status_code=201,
+    response_model=UserOut,
+    responses={409: {"description": "email_taken."}},
+)
 async def signup(
     credentials: Credentials, response: Response, db: DbSession, settings: AppSettings
 ) -> UserOut:
