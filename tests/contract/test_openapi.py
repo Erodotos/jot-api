@@ -14,7 +14,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 import yaml
@@ -28,32 +28,45 @@ CONTRACT_FILE = "docs/openapi.yaml"
 API_PREFIX = "/api"
 HTTP_METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
-Operation = tuple[str, str]  # (METHOD, contract path), e.g. ("POST", "/auth/signup")
+
+class Operation(NamedTuple):
+    method: str  # upper case
+    path: str  # as the contract writes it, without API_PREFIX
+
+    def __str__(self) -> str:
+        return f"{self.method} {self.path}"
+
 
 # Contract operations the app does not serve yet. Remove each one as its route lands.
 PENDING: set[Operation] = {
-    ("POST", "/auth/signup"),
-    ("POST", "/auth/login"),
-    ("POST", "/auth/logout"),
-    ("GET", "/me"),
-    ("GET", "/notes"),
-    ("POST", "/notes"),
-    ("GET", "/notes/{id}"),
-    ("PUT", "/notes/{id}"),
+    Operation("POST", "/auth/signup"),
+    Operation("POST", "/auth/login"),
+    Operation("POST", "/auth/logout"),
+    Operation("GET", "/me"),
+    Operation("GET", "/notes"),
+    Operation("POST", "/notes"),
+    Operation("GET", "/notes/{id}"),
+    Operation("PUT", "/notes/{id}"),
 }
 
 
 def operations(spec: dict[str, Any], prefix: str = "") -> dict[Operation, set[str]]:
-    """Map each operation in an OpenAPI document to its response status codes."""
+    """Map each operation in an OpenAPI document to its response status codes.
+
+    With a prefix, it is stripped from paths under it; any other path is marked as outside the
+    prefix, so it can never match a contract path and shows up as drift.
+    """
     result: dict[Operation, set[str]] = {}
     for path, item in (spec.get("paths") or {}).items():
         if prefix:
-            if not path.startswith(prefix + "/"):
-                continue
-            path = path.removeprefix(prefix)
+            if path.startswith(prefix + "/"):
+                path = path.removeprefix(prefix)
+            else:
+                path = f"{path} (outside {prefix})"
         for method, operation in item.items():
             if method in HTTP_METHODS:
-                result[(method.upper(), path)] = {str(code) for code in operation["responses"]}
+                codes = {str(code) for code in operation["responses"]}
+                result[Operation(method.upper(), path)] = codes
     return result
 
 
@@ -65,18 +78,17 @@ def drift(
     """Every difference between the contract and the app, as readable lines; empty if none."""
     problems: list[str] = []
     for op in sorted(pending - contract.keys()):
-        problems.append(f"{op[0]} {op[1]} is PENDING but not in the contract")
+        problems.append(f"{op} is PENDING but not in the contract")
     for op in sorted(pending & served.keys()):
-        problems.append(f"{op[0]} {op[1]} is served now: remove it from PENDING")
+        problems.append(f"{op} is served now: remove it from PENDING")
     for op in sorted(contract.keys() - served.keys() - pending):
-        problems.append(f"{op[0]} {op[1]} is in the contract but not served")
+        problems.append(f"{op} is in the contract but not served")
     for op in sorted(served.keys() - contract.keys()):
-        problems.append(f"{op[0]} {op[1]} is served but not in the contract")
+        problems.append(f"{op} is served but not in the contract")
     for op in sorted(contract.keys() & served.keys()):
         if contract[op] != served[op]:
             problems.append(
-                f"{op[0]} {op[1]} status codes: contract {sorted(contract[op])}, "
-                f"app {sorted(served[op])}"
+                f"{op} status codes: contract {sorted(contract[op])}, app {sorted(served[op])}"
             )
     return problems
 
@@ -94,23 +106,19 @@ def load_contract() -> dict[str, Any]:
         pytest.skip(message)
     git = shutil.which("git")
     assert git, "git is needed to read the pinned contract"
-    shown = subprocess.run(  # noqa: S603 - fixed argv, no shell
+    git_show = subprocess.run(  # noqa: S603 - fixed argv, no shell
         [git, "-C", str(directory), "show", f"{CONTRACT_REF}:{CONTRACT_FILE}"],
         capture_output=True,
         text=True,
         check=False,
     )
-    if shown.returncode != 0:
+    if git_show.returncode != 0:
         pytest.fail(
             f"cannot read {CONTRACT_FILE} at {CONTRACT_REF} in {directory} "
-            f"(fetch the planning repo?): {shown.stderr.strip()}"
+            f"(fetch the planning repo?): {git_show.stderr.strip()}"
         )
-    document: dict[str, Any] = yaml.safe_load(shown.stdout)
+    document: dict[str, Any] = yaml.safe_load(git_show.stdout)
     return document
-
-
-def test_contract_ref_is_pinned() -> None:
-    assert CONTRACT_REF == "d716d287ec5843f65278b75d6e57c1a958c303ac"
 
 
 def test_app_routes_match_the_pinned_contract() -> None:
@@ -121,39 +129,45 @@ def test_app_routes_match_the_pinned_contract() -> None:
 
 # The checks below prove the drift test fails on each kind of difference.
 
-CONTRACT = {("GET", "/me"): {"200", "401"}, ("POST", "/notes"): {"201", "401", "422"}}
+ME = Operation("GET", "/me")
+CREATE_NOTE = Operation("POST", "/notes")
+SAMPLE_CONTRACT = {ME: {"200", "401"}, CREATE_NOTE: {"201", "401", "422"}}
 
 
 def test_no_drift_when_routes_match_or_are_pending() -> None:
-    served = {("GET", "/me"): {"200", "401"}}
-    assert drift(CONTRACT, served, {("POST", "/notes")}) == []
+    served = {ME: {"200", "401"}}
+    assert drift(SAMPLE_CONTRACT, served, {CREATE_NOTE}) == []
 
 
 def test_unbuilt_route_that_is_not_pending_is_drift() -> None:
-    served = {("GET", "/me"): {"200", "401"}}
-    assert drift(CONTRACT, served, set()) == ["POST /notes is in the contract but not served"]
+    served = {ME: {"200", "401"}}
+    assert drift(SAMPLE_CONTRACT, served, set()) == [
+        "POST /notes is in the contract but not served"
+    ]
 
 
 def test_route_missing_from_the_contract_is_drift() -> None:
-    served = {**CONTRACT, ("DELETE", "/notes"): {"204"}}
-    assert drift(CONTRACT, served, set()) == ["DELETE /notes is served but not in the contract"]
+    served = {**SAMPLE_CONTRACT, Operation("DELETE", "/notes"): {"204"}}
+    assert drift(SAMPLE_CONTRACT, served, set()) == [
+        "DELETE /notes is served but not in the contract"
+    ]
 
 
 def test_different_status_codes_are_drift() -> None:
-    served = {**CONTRACT, ("GET", "/me"): {"200", "401", "422"}}
-    assert drift(CONTRACT, served, set()) == [
+    served = {**SAMPLE_CONTRACT, ME: {"200", "401", "422"}}
+    assert drift(SAMPLE_CONTRACT, served, set()) == [
         "GET /me status codes: contract ['200', '401'], app ['200', '401', '422']"
     ]
 
 
 def test_pending_route_that_is_served_is_drift() -> None:
-    assert drift(CONTRACT, CONTRACT, {("GET", "/me")}) == [
+    assert drift(SAMPLE_CONTRACT, SAMPLE_CONTRACT, {ME}) == [
         "GET /me is served now: remove it from PENDING"
     ]
 
 
 def test_pending_route_not_in_the_contract_is_drift() -> None:
-    assert drift(CONTRACT, CONTRACT, {("GET", "/gone")}) == [
+    assert drift(SAMPLE_CONTRACT, SAMPLE_CONTRACT, {Operation("GET", "/gone")}) == [
         "GET /gone is PENDING but not in the contract"
     ]
 
@@ -165,7 +179,15 @@ def test_operations_reads_methods_and_codes_and_strips_the_prefix() -> None:
                 "parameters": [{"name": "id"}],
                 "get": {"responses": {"200": {}, 404: {}}},
             },
-            "/openapi.json": {"get": {"responses": {"200": {}}}},
         }
     }
-    assert operations(spec, prefix="/api") == {("GET", "/notes/{id}"): {"200", "404"}}
+    assert operations(spec, prefix="/api") == {Operation("GET", "/notes/{id}"): {"200", "404"}}
+
+
+def test_route_outside_the_prefix_is_drift() -> None:
+    spec: dict[str, Any] = {"paths": {"/me": {"get": {"responses": {"200": {}, "401": {}}}}}}
+    served = operations(spec, prefix="/api")
+    assert drift({ME: {"200", "401"}}, served, set()) == [
+        "GET /me is in the contract but not served",
+        "GET /me (outside /api) is served but not in the contract",
+    ]

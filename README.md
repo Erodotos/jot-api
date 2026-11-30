@@ -28,7 +28,9 @@ implements. `tests/contract/test_openapi.py` compares the app's paths, methods a
 status codes with that file, read with `git show <CONTRACT_REF>:docs/openapi.yaml` from a clone at
 `../jot-planning` (or `JOT_PLANNING_DIR`). Without a clone the test is skipped locally; in CI it
 fails. Routes not built yet are listed in its `PENDING` set: remove a route from it when you build
-it. To move to a newer contract, change `CONTRACT_REF` in its own PR.
+it. To move to a newer contract, change `CONTRACT_REF` in its own PR. Status codes must match
+exactly, and FastAPI adds a `422` to any operation with parameters or a body: where the contract
+lists no `422`, the route must not advertise one.
 
 New migration: `uv run alembic revision -m "<what>"` (add `--autogenerate` once models exist).
 
