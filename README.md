@@ -34,6 +34,15 @@ using a code from `openapi.yaml`; request validation failures become `422 valida
 `Origin` listed in `APP_ORIGINS`, otherwise `403 forbidden_origin` (ADR 0005), so tests and
 clients must send both, even for requests with no body such as logout.
 
+## Accounts and sessions
+`src/jot_api/auth/` holds sign-up and the session plumbing (ADR 0005). `passwords.py` hashes with
+argon2id; hashing is slow by design, so routes call it through `run_in_threadpool`. `sessions.py`
+issues a 32-byte random token as the `jot_session` cookie (HttpOnly, SameSite=Lax, Path=/,
+Secure per `COOKIE_SECURE`) and stores only its SHA-256 in `sessions.token_hash`; look a cookie
+up with `hash_token(token)`. Emails are trimmed and lower-cased before they reach the database,
+which also enforces that form. Routes read settings through `Depends(get_settings)`;
+`create_app(settings)` points that dependency at the settings it is given.
+
 ## Contributing
 Work happens through issues labeled `ready-for-agent`. See `CLAUDE.md` for the rules agents and
 people follow, and the planning repo's `ONBOARDING.md` for the whole flow.
