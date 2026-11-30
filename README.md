@@ -24,6 +24,14 @@ uv run alembic upgrade head   # apply migrations to DATABASE_URL
 
 New migration: `uv run alembic revision -m "<what>"` (add `--autogenerate` once models exist).
 
+## Errors and the request guard
+`src/jot_api/errors.py` makes every error body match the contract's
+`{"error": {"code", "message", "fields"?}}`. In a route, `raise ApiError(status, code, message)`
+using a code from `openapi.yaml`; request validation failures become `422 validation_failed` with
+`fields` automatically. POST/PUT/PATCH/DELETE need `Content-Type: application/json` and an
+`Origin` listed in `APP_ORIGINS`, otherwise `403 forbidden_origin` (ADR 0005), so tests and
+clients must send both, even for requests with no body such as logout.
+
 ## Contributing
 Work happens through issues labeled `ready-for-agent`. See `CLAUDE.md` for the rules agents and
 people follow, and the planning repo's `ONBOARDING.md` for the whole flow.
