@@ -22,7 +22,11 @@ uv run alembic upgrade head   # apply migrations to DATABASE_URL
 `make test` does not touch the `DATABASE_URL` database's contents: each test run creates a fresh
 `jot_test_<random>` database on the same server, migrates it to head and drops it afterwards.
 
-### API contract
+New migration: `uv run alembic revision --autogenerate -m "<what>"`, then review the generated
+file. Register a new models module in `src/jot_api/models.py` so autogenerate sees it;
+`tests/test_migrations.py` fails if migrations and models drift apart.
+
+## API contract
 `CONTRACT_REF` pins the commit of `Erodotos/jot-planning` whose `docs/openapi.yaml` this API
 implements. `tests/contract/test_openapi.py` compares the app's paths, methods and response
 status codes with that file, read with `git show <CONTRACT_REF>:docs/openapi.yaml` from a clone at
@@ -32,7 +36,13 @@ it. To move to a newer contract, change `CONTRACT_REF` in its own PR. Status cod
 exactly, and FastAPI adds a `422` to any operation with parameters or a body: where the contract
 lists no `422`, the route must not advertise one.
 
-New migration: `uv run alembic revision -m "<what>"` (add `--autogenerate` once models exist).
+## Errors and the request guard
+`src/jot_api/errors.py` makes every error body match the contract's
+`{"error": {"code", "message", "fields"?}}`. In a route, `raise ApiError(status, code, message)`
+using a code from `openapi.yaml`; request validation failures become `422 validation_failed` with
+`fields` automatically. POST/PUT/PATCH/DELETE need `Content-Type: application/json` and an
+`Origin` listed in `APP_ORIGINS`, otherwise `403 forbidden_origin` (ADR 0005), so tests and
+clients must send both, even for requests with no body such as logout.
 
 ## Contributing
 Work happens through issues labeled `ready-for-agent`. See `CLAUDE.md` for the rules agents and

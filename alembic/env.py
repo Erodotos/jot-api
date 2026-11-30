@@ -7,7 +7,8 @@ from alembic import context
 from sqlalchemy.engine import Connection
 
 from jot_api.config import get_settings
-from jot_api.db import Base, create_engine
+from jot_api.db import create_engine
+from jot_api.models import Base
 
 config = context.config
 
