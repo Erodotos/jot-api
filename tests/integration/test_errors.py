@@ -1,6 +1,7 @@
 """Contract error shape and the Origin/JSON request guard (T006, ADR 0005)."""
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
@@ -42,9 +43,13 @@ def client() -> TestClient:
     async def credentials(body: Credentials) -> dict[str, str]:
         return {"email": body.email}
 
-    @app.get("/api/teapot")
-    async def teapot() -> None:
+    @app.get("/api/conflict")
+    async def conflict() -> None:
         raise ApiError(409, "email_taken", "Email already registered.")
+
+    @app.get("/api/nonstandard-status")
+    async def nonstandard_status() -> None:
+        raise HTTPException(status_code=499, detail="Client closed request.")
 
     @app.get("/api/boom")
     async def boom() -> None:
@@ -93,21 +98,21 @@ def test_missing_origin_is_rejected(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize("method", ["PUT", "PATCH", "DELETE"])
-def test_every_state_changing_method_is_guarded(client: TestClient, method: str) -> None:
-    accepted = client.request(method, "/api/probe", headers=GOOD, content=b"{}")
-    foreign = client.request(
-        method,
-        "/api/probe",
-        headers={"Content-Type": "application/json", "Origin": "https://evil.example.com"},
-        content=b"{}",
-    )
-    not_json = client.request(
-        method, "/api/probe", headers={"Origin": DEV_ORIGINS[0]}, content=b"{}"
-    )
+@pytest.mark.parametrize(
+    ("headers", "status", "body"),
+    [
+        (GOOD, 200, {"ok": True}),
+        ({**GOOD, "Origin": "https://evil.example.com"}, 403, BAD_ORIGIN),
+        ({"Origin": DEV_ORIGINS[0]}, 403, NOT_JSON),
+    ],
+    ids=["accepted", "foreign-origin", "not-json"],
+)
+def test_every_state_changing_method_is_guarded(
+    client: TestClient, method: str, headers: dict[str, str], status: int, body: object
+) -> None:
+    response = client.request(method, "/api/probe", headers=headers, content=b"{}")
 
-    assert accepted.status_code == 200
-    assert (foreign.status_code, foreign.json()) == (403, BAD_ORIGIN)
-    assert (not_json.status_code, not_json.json()) == (403, NOT_JSON)
+    assert (response.status_code, response.json()) == (status, body)
 
 
 def test_missing_content_type_is_rejected(client: TestClient) -> None:
@@ -193,7 +198,7 @@ def test_unknown_route_is_404_not_found(client: TestClient) -> None:
 
 
 def test_api_error_uses_contract_shape_without_fields(client: TestClient) -> None:
-    response = client.get("/api/teapot")
+    response = client.get("/api/conflict")
 
     assert response.status_code == 409
     assert response.json() == {
@@ -202,13 +207,20 @@ def test_api_error_uses_contract_shape_without_fields(client: TestClient) -> Non
 
 
 def test_wrong_method_uses_contract_shape(client: TestClient) -> None:
-    response = client.post("/api/teapot", headers=GOOD, json={})
+    response = client.post("/api/conflict", headers=GOOD, json={})
 
     assert response.status_code == 405
     assert response.json() == {
         "error": {"code": "method_not_allowed", "message": "Method Not Allowed"}
     }
     assert response.headers["allow"] == "GET"
+
+
+def test_nonstandard_status_still_uses_contract_shape(client: TestClient) -> None:
+    response = client.get("/api/nonstandard-status")
+
+    assert response.status_code == 499
+    assert response.json() == {"error": {"code": "http_error", "message": "Client closed request."}}
 
 
 def test_unhandled_exception_is_500_without_internals(client: TestClient) -> None:

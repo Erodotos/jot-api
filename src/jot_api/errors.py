@@ -7,17 +7,28 @@ and an `Origin` listed in `APP_ORIGINS`, else `403 forbidden_origin`.
 
 from collections.abc import Awaitable, Callable, Sequence
 from http import HTTPStatus
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+# The `Error.code` enum in openapi.yaml. Routes raise only these.
+ErrorCode = Literal[
+    "validation_failed",
+    "email_taken",
+    "invalid_credentials",
+    "unauthenticated",
+    "not_found",
+    "forbidden_origin",
+]
 
-# Codes the contract names for a status; any other status uses its HTTP reason phrase.
-_CODE_FOR_STATUS = {
+_STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+# Statuses the contract names a code for. Statuses the contract never returns (405, 500, ...)
+# fall back to their snake_cased HTTP reason phrase, or `http_error` for non-standard ones.
+_CODE_FOR_STATUS: dict[int, str] = {
     HTTPStatus.UNAUTHORIZED: "unauthenticated",
     HTTPStatus.NOT_FOUND: "not_found",
 }
@@ -30,7 +41,7 @@ class ApiError(Exception):
     def __init__(
         self,
         status_code: int,
-        code: str,
+        code: ErrorCode,
         message: str,
         fields: dict[str, str] | None = None,
     ) -> None:
@@ -50,9 +61,13 @@ def error_response(
     return JSONResponse({"error": error}, status_code=status_code)
 
 
-def _code_for_status(status_code: int) -> str:
-    status = HTTPStatus(status_code)
-    return _CODE_FOR_STATUS.get(status, status.phrase.lower().replace(" ", "_").replace("-", "_"))
+def _code_and_phrase(status_code: int) -> tuple[str, str]:
+    try:
+        status = HTTPStatus(status_code)
+    except ValueError:
+        return "http_error", "HTTP error."
+    fallback = status.phrase.lower().replace(" ", "_").replace("-", "_")
+    return _CODE_FOR_STATUS.get(status_code, fallback), status.phrase
 
 
 def _field_name(error: dict[str, Any]) -> str:
@@ -83,9 +98,9 @@ async def _validation_error(_: Request, raised: Exception) -> Response:
 
 async def _http_error(_: Request, raised: Exception) -> Response:
     exc = cast(StarletteHTTPException, raised)
-    status = HTTPStatus(exc.status_code)
-    message = exc.detail if isinstance(exc.detail, str) and exc.detail else status.phrase
-    response = error_response(exc.status_code, _code_for_status(exc.status_code), message)
+    code, phrase = _code_and_phrase(exc.status_code)
+    message = exc.detail if isinstance(exc.detail, str) and exc.detail else phrase
+    response = error_response(exc.status_code, code, message)
     if exc.headers:
         response.headers.update(exc.headers)
     return response
@@ -115,7 +130,7 @@ def install(app: FastAPI, allowed_origins: Callable[[], Sequence[str]]) -> None:
     async def guard_state_changing_requests(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        if request.method in STATE_CHANGING_METHODS:
+        if request.method in _STATE_CHANGING_METHODS:
             if request.headers.get("origin") not in allowed_origins():
                 return error_response(403, "forbidden_origin", "Origin not allowed.")
             if not _is_json(request.headers.get("content-type")):
