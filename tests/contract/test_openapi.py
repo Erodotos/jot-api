@@ -38,10 +38,7 @@ class Operation(NamedTuple):
 
 
 # Contract operations the app does not serve yet. Remove each one as its route lands.
-PENDING: set[Operation] = {
-    Operation("GET", "/notes/{id}"),
-    Operation("PUT", "/notes/{id}"),
-}
+PENDING: set[Operation] = set()
 
 
 def operations(spec: dict[str, Any], prefix: str = "") -> dict[Operation, set[str]]:
