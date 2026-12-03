@@ -8,9 +8,10 @@ and one per migration test, left empty for the test to migrate itself.
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -18,8 +19,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from jot_api.config import get_settings
-from jot_api.db import create_engine, create_sessionmaker
+from jot_api.config import Settings, get_settings
+from jot_api.db import create_engine, create_sessionmaker, get_session
+from jot_api.main import create_app
 
 ALEMBIC_INI = Path(__file__).resolve().parent.parent / "alembic.ini"
 
@@ -90,3 +92,47 @@ async def db_session(database_url: str) -> AsyncIterator[AsyncSession]:
             yield session
     finally:
         await engine.dispose()
+
+
+# The origin the test app allows; integration tests send it as their Origin header.
+APP_ORIGIN = "http://localhost:8080"
+
+
+@asynccontextmanager
+async def _app_client(database_url: str, cookie_secure: bool) -> AsyncIterator[httpx.AsyncClient]:
+    """A client for an app on the test database, with COOKIE_SECURE set as given."""
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        database_url=database_url,
+        app_origins=[APP_ORIGIN],
+        cookie_secure=cookie_secure,
+    )
+    app = create_app(settings)
+    engine = create_engine(database_url)
+    make_session = create_sessionmaker(engine)
+
+    async def session_override() -> AsyncIterator[AsyncSession]:
+        async with make_session() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = session_override
+    transport = httpx.ASGITransport(app=app)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            yield client
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
+    """An app client on the migrated test database, with COOKIE_SECURE=false."""
+    async with _app_client(database_url, cookie_secure=False) as client:
+        yield client
+
+
+@pytest.fixture
+async def secure_client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
+    """An app client on the migrated test database, with COOKIE_SECURE=true."""
+    async with _app_client(database_url, cookie_secure=True) as client:
+        yield client
