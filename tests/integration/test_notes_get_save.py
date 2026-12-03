@@ -27,6 +27,7 @@ NOT_FOUND = {"error": {"code": "not_found", "message": "Note not found."}}
 # that looks like an id at all.
 MALFORMED_IDS = [
     "not-a-uuid",
+    "00000000-0000-0000-0000-000000000000",
     "{00000000-0000-4000-8000-000000000000}",
     "00000000000040008000000000000000",
     "123",
@@ -334,11 +335,11 @@ async def test_missing_foreign_and_malformed_ids_get_the_identical_404(
     ana = await _signup(client)
     ben = await _signup(client)
     foreign = (await _create_note(client, ana))["id"]
-    deleted_looking = str(uuid.uuid4())
+    missing = str(uuid.uuid4())
     payload = {"title": "t", "body": "b", "version": 1}
 
     responses = []
-    for note_id in [foreign, deleted_looking, *MALFORMED_IDS]:
+    for note_id in [foreign, missing, *MALFORMED_IDS]:
         if method == "GET":
             responses.append(await _get(client, ben, note_id))
         else:

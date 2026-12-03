@@ -88,23 +88,29 @@ def _note_not_found() -> ApiError:
     return ApiError(404, "not_found", "Note not found.")
 
 
-def _path_note_id(request: Request) -> uuid.UUID | None:
-    """The `{id}` path segment as a UUID, or None when it cannot be a note's id.
+# Notes get random (v4) ids and clients cannot choose one, so no note ever has the nil UUID.
+_NO_NOTE = uuid.UUID(int=0)
+
+
+def _path_note_id(request: Request) -> uuid.UUID:
+    """The `{id}` path segment as a UUID; `_NO_NOTE` when it cannot be a note's id.
 
     Read from the request rather than declared as a path parameter, so FastAPI neither answers
     a malformed id with its own 422 nor documents one: the contract's `NoteId` is any string,
-    and an id that is not a visible note's UUID is 404 like any other unseen note. Only the
-    canonical spelling counts (hyphenated, either case), so one note has one URL.
+    and an id that is not a visible note's UUID is 404 like any other unseen note. A malformed
+    id still runs the same scoped query (matching nothing) rather than returning early, so its
+    404 takes the same path as a missing or foreign note's. Only the canonical spelling counts
+    (hyphenated, either case), so one note has one URL.
     """
     raw = str(request.path_params.get("id", ""))
     try:
         parsed = uuid.UUID(raw)
     except ValueError:
-        return None
-    return parsed if str(parsed) == raw.lower() else None
+        return _NO_NOTE
+    return parsed if str(parsed) == raw.lower() else _NO_NOTE
 
 
-PathNoteId = Annotated[uuid.UUID | None, Depends(_path_note_id)]
+PathNoteId = Annotated[uuid.UUID, Depends(_path_note_id)]
 # The contract's `NoteId` parameter, documented by hand since the route does not declare it.
 _NOTE_ID_PARAMETER: dict[str, Any] = {
     "parameters": [
@@ -169,8 +175,6 @@ async def create_note(note: NoteCreate, caller: CallerSession, db: DbSession) ->
 )
 async def get_note(note_id: PathNoteId, caller: CallerSession, db: DbSession) -> NoteOut:
     """One of the caller's notes (US3 scenario 2); anything else is 404 (FR-018)."""
-    if note_id is None:
-        raise _note_not_found()
     found = await db.execute(
         select(Note).where(Note.id == note_id, Note.owner_id == caller.user.id)
     )
@@ -194,8 +198,6 @@ async def save_note(
     One statement finds the caller's note and changes it, so concurrent saves each add 1 and a
     note that is not the caller's is never touched. `edit.version` is not compared yet.
     """
-    if note_id is None:
-        raise _note_not_found()
     saved = await db.execute(
         update(Note)
         .where(Note.id == note_id, Note.owner_id == caller.user.id)
