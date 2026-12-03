@@ -3,7 +3,7 @@
 import hashlib
 import logging
 import uuid
-from http.cookies import SimpleCookie
+from http.cookies import Morsel, SimpleCookie
 from typing import Any
 
 import httpx
@@ -29,7 +29,9 @@ def _email(prefix: str = "ana") -> str:
     return f"{prefix}-{uuid.uuid4().hex[:8]}@example.com"
 
 
-async def _signup(client: httpx.AsyncClient, email: str, password: str = PASSWORD) -> Any:
+async def _signup(
+    client: httpx.AsyncClient, email: str, password: str = PASSWORD
+) -> httpx.Response:
     response = await client.post(
         "/api/auth/signup", headers=HEADERS, json={"email": email, "password": password}
     )
@@ -37,7 +39,7 @@ async def _signup(client: httpx.AsyncClient, email: str, password: str = PASSWOR
     return response
 
 
-async def _login(client: httpx.AsyncClient, email: str, password: str = PASSWORD) -> Any:
+async def _login(client: httpx.AsyncClient, email: str, password: str = PASSWORD) -> httpx.Response:
     # A fresh request each time: drop any cookie a previous response set on the client.
     client.cookies.clear()
     return await client.post(
@@ -45,7 +47,7 @@ async def _login(client: httpx.AsyncClient, email: str, password: str = PASSWORD
     )
 
 
-def _session_cookie(response: httpx.Response) -> Any:
+def _session_cookie(response: httpx.Response) -> tuple["Morsel[str]", str]:
     headers = response.headers.get_list("set-cookie")
     assert len(headers) == 1
     cookie = SimpleCookie()
@@ -55,6 +57,7 @@ def _session_cookie(response: httpx.Response) -> Any:
 
 
 async def _session_for(db_session: AsyncSession, token: str) -> Session | None:
+    # Hashed here, not with sessions.hash_token, so the test checks the stored format itself.
     token_hash = hashlib.sha256(token.encode()).digest()
     result = await db_session.execute(select(Session).where(Session.token_hash == token_hash))
     return result.scalar_one_or_none()
