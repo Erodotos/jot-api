@@ -6,8 +6,7 @@ so a local clone on another commit still checks against the pinned contract. CI 
 planning repo out at CONTRACT_REF; there, a missing clone fails the test instead of skipping it.
 
 Compared per operation (method + path): that it exists on both sides, and its set of response
-status codes. Routes not built yet are listed in PENDING, which must only shrink: a pending
-route that the app now serves, or that the contract no longer has, also fails the test.
+status codes. Every contract operation must be served; there is no allow-list of unbuilt routes.
 """
 
 import os
@@ -37,10 +36,6 @@ class Operation(NamedTuple):
         return f"{self.method} {self.path}"
 
 
-# Contract operations the app does not serve yet. Remove each one as its route lands.
-PENDING: set[Operation] = set()
-
-
 def operations(spec: dict[str, Any], prefix: str = "") -> dict[Operation, set[str]]:
     """Map each operation in an OpenAPI document to its response status codes.
 
@@ -64,15 +59,10 @@ def operations(spec: dict[str, Any], prefix: str = "") -> dict[Operation, set[st
 def drift(
     contract: dict[Operation, set[str]],
     served: dict[Operation, set[str]],
-    pending: set[Operation],
 ) -> list[str]:
     """Every difference between the contract and the app, as readable lines; empty if none."""
     problems: list[str] = []
-    for op in sorted(pending - contract.keys()):
-        problems.append(f"{op} is PENDING but not in the contract")
-    for op in sorted(pending & served.keys()):
-        problems.append(f"{op} is served now: remove it from PENDING")
-    for op in sorted(contract.keys() - served.keys() - pending):
+    for op in sorted(contract.keys() - served.keys()):
         problems.append(f"{op} is in the contract but not served")
     for op in sorted(served.keys() - contract.keys()):
         problems.append(f"{op} is served but not in the contract")
@@ -115,7 +105,7 @@ def load_contract() -> dict[str, Any]:
 def test_app_routes_match_the_pinned_contract() -> None:
     contract = operations(load_contract())
     served = operations(app.openapi(), prefix=API_PREFIX)
-    assert drift(contract, served, PENDING) == []
+    assert drift(contract, served) == []
 
 
 # The checks below prove the drift test fails on each kind of difference.
@@ -125,41 +115,24 @@ CREATE_NOTE = Operation("POST", "/notes")
 SAMPLE_CONTRACT = {ME: {"200", "401"}, CREATE_NOTE: {"201", "401", "422"}}
 
 
-def test_no_drift_when_routes_match_or_are_pending() -> None:
-    served = {ME: {"200", "401"}}
-    assert drift(SAMPLE_CONTRACT, served, {CREATE_NOTE}) == []
+def test_no_drift_when_every_contract_route_is_served() -> None:
+    assert drift(SAMPLE_CONTRACT, SAMPLE_CONTRACT) == []
 
 
-def test_unbuilt_route_that_is_not_pending_is_drift() -> None:
+def test_unbuilt_route_is_drift() -> None:
     served = {ME: {"200", "401"}}
-    assert drift(SAMPLE_CONTRACT, served, set()) == [
-        "POST /notes is in the contract but not served"
-    ]
+    assert drift(SAMPLE_CONTRACT, served) == ["POST /notes is in the contract but not served"]
 
 
 def test_route_missing_from_the_contract_is_drift() -> None:
     served = {**SAMPLE_CONTRACT, Operation("DELETE", "/notes"): {"204"}}
-    assert drift(SAMPLE_CONTRACT, served, set()) == [
-        "DELETE /notes is served but not in the contract"
-    ]
+    assert drift(SAMPLE_CONTRACT, served) == ["DELETE /notes is served but not in the contract"]
 
 
 def test_different_status_codes_are_drift() -> None:
     served = {**SAMPLE_CONTRACT, ME: {"200", "401", "422"}}
-    assert drift(SAMPLE_CONTRACT, served, set()) == [
+    assert drift(SAMPLE_CONTRACT, served) == [
         "GET /me status codes: contract ['200', '401'], app ['200', '401', '422']"
-    ]
-
-
-def test_pending_route_that_is_served_is_drift() -> None:
-    assert drift(SAMPLE_CONTRACT, SAMPLE_CONTRACT, {ME}) == [
-        "GET /me is served now: remove it from PENDING"
-    ]
-
-
-def test_pending_route_not_in_the_contract_is_drift() -> None:
-    assert drift(SAMPLE_CONTRACT, SAMPLE_CONTRACT, {Operation("GET", "/gone")}) == [
-        "GET /gone is PENDING but not in the contract"
     ]
 
 
@@ -178,7 +151,7 @@ def test_operations_reads_methods_and_codes_and_strips_the_prefix() -> None:
 def test_route_outside_the_prefix_is_drift() -> None:
     spec: dict[str, Any] = {"paths": {"/me": {"get": {"responses": {"200": {}, "401": {}}}}}}
     served = operations(spec, prefix="/api")
-    assert drift({ME: {"200", "401"}}, served, set()) == [
+    assert drift({ME: {"200", "401"}}, served) == [
         "GET /me is in the contract but not served",
         "GET /me (outside /api) is served but not in the contract",
     ]
