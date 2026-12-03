@@ -9,6 +9,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -19,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from jot_api.auth.deps import utc_now
 from jot_api.config import Settings, get_settings
 from jot_api.db import create_engine, create_sessionmaker, get_session
 from jot_api.main import create_app
@@ -98,8 +100,26 @@ async def db_session(database_url: str) -> AsyncIterator[AsyncSession]:
 APP_ORIGIN = "http://localhost:8080"
 
 
+class Clock:
+    """The time the test app's session checks see: real time until a test sets `now`."""
+
+    def __init__(self) -> None:
+        self.now: datetime | None = None
+
+    def __call__(self) -> datetime:
+        return self.now if self.now is not None else datetime.now(UTC)
+
+
+@pytest.fixture
+def clock() -> Clock:
+    """The clock of this test's `client` and `secure_client`; set `clock.now` to move time."""
+    return Clock()
+
+
 @asynccontextmanager
-async def _app_client(database_url: str, cookie_secure: bool) -> AsyncIterator[httpx.AsyncClient]:
+async def _app_client(
+    database_url: str, cookie_secure: bool, clock: Clock
+) -> AsyncIterator[httpx.AsyncClient]:
     """A client for an app on the test database, with COOKIE_SECURE set as given."""
     settings = Settings(
         _env_file=None,  # type: ignore[call-arg]
@@ -116,6 +136,7 @@ async def _app_client(database_url: str, cookie_secure: bool) -> AsyncIterator[h
             yield session
 
     app.dependency_overrides[get_session] = session_override
+    app.dependency_overrides[utc_now] = clock
     transport = httpx.ASGITransport(app=app)
     try:
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -125,14 +146,14 @@ async def _app_client(database_url: str, cookie_secure: bool) -> AsyncIterator[h
 
 
 @pytest.fixture
-async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
+async def client(database_url: str, clock: Clock) -> AsyncIterator[httpx.AsyncClient]:
     """An app client on the migrated test database, with COOKIE_SECURE=false."""
-    async with _app_client(database_url, cookie_secure=False) as client:
+    async with _app_client(database_url, cookie_secure=False, clock=clock) as client:
         yield client
 
 
 @pytest.fixture
-async def secure_client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
+async def secure_client(database_url: str, clock: Clock) -> AsyncIterator[httpx.AsyncClient]:
     """An app client on the migrated test database, with COOKIE_SECURE=true."""
-    async with _app_client(database_url, cookie_secure=True) as client:
+    async with _app_client(database_url, cookie_secure=True, clock=clock) as client:
         yield client

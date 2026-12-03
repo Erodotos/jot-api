@@ -1,6 +1,7 @@
-"""`/api/auth/*` routes (openapi.yaml in the planning repo)."""
+"""`/api/auth/*` and `/api/me` routes (openapi.yaml in the planning repo)."""
 
 import uuid
+from datetime import datetime
 from typing import Annotated
 
 from email_validator import EmailNotValidError, validate_email
@@ -12,9 +13,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from jot_api.auth.deps import CallerSession, utc_now
 from jot_api.auth.models import User
 from jot_api.auth.passwords import DUMMY_HASH, hash_password, verify_password
-from jot_api.auth.sessions import create_session, set_session_cookie
+from jot_api.auth.sessions import (
+    clear_session_cookie,
+    create_session,
+    revoke_session,
+    set_session_cookie,
+)
 from jot_api.config import Settings, get_settings
 from jot_api.db import get_session
 from jot_api.errors import ApiError
@@ -118,3 +125,31 @@ async def login(
     await db.commit()
     set_session_cookie(response, token, secure=settings.cookie_secure)
     return UserOut(id=user.id, email=user.email)
+
+
+@router.post(
+    "/logout",
+    status_code=204,
+    response_class=Response,
+    responses={401: {"description": "unauthenticated."}},
+)
+async def logout(
+    caller: CallerSession,
+    response: Response,
+    db: DbSession,
+    settings: AppSettings,
+    now: Annotated[datetime, Depends(utc_now)],
+) -> None:
+    """End the current session only, and clear its cookie (FR-008, US1 scenario 5)."""
+    await revoke_session(db, caller.id, now)
+    await db.commit()
+    clear_session_cookie(response, secure=settings.cookie_secure)
+
+
+me_router = APIRouter(prefix="/api", tags=["account"])
+
+
+@me_router.get("/me", response_model=UserOut, responses={401: {"description": "unauthenticated."}})
+async def me(caller: CallerSession) -> UserOut:
+    """The signed-in user (FR-010)."""
+    return UserOut(id=caller.user.id, email=caller.user.email)
