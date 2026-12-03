@@ -49,7 +49,10 @@ clients must send both, even for requests with no body such as logout.
 argon2id; hashing is slow by design, so routes call it through `run_in_threadpool`. `sessions.py`
 issues a 32-byte random token as the `jot_session` cookie (HttpOnly, SameSite=Lax, Path=/,
 Secure per `COOKIE_SECURE`) and stores only its SHA-256 in `sessions.token_hash`; look a cookie
-up with `hash_token(token)`. Emails are trimmed and lower-cased before they reach the database,
+up with `hash_token(token)`. Protected routes take `CallerSession` (`deps.py`), which accepts a
+cookie only for a session that is not revoked, used in the last 7 days and created in the last
+30, updates its `last_used_at`, and otherwise answers `401 unauthenticated`. Validity is judged
+at `deps.utc_now`, a dependency tests override to move the clock (`clock` fixture). Emails are trimmed and lower-cased before they reach the database,
 which also enforces that form. Routes read settings through `Depends(get_settings)`;
 `create_app(settings)` points that dependency at the settings it is given. The database session
 (`db.get_session`) still uses the environment's `DATABASE_URL`, so tests override `get_session`

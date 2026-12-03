@@ -7,21 +7,18 @@ Anything else is `401 unauthenticated`, with one body whatever the reason.
 
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends
 from fastapi.security import APIKeyCookie
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jot_api.auth.models import Session, User
-from jot_api.auth.sessions import COOKIE_NAME, hash_token
+from jot_api.auth.sessions import ABSOLUTE_LIMIT, COOKIE_NAME, IDLE_LIMIT, hash_token
 from jot_api.db import get_session
 from jot_api.errors import ApiError
-
-IDLE_LIMIT = timedelta(days=7)
-ABSOLUTE_LIMIT = timedelta(days=30)
 
 # Reads the cookie without failing on its own (auto_error=False), so a missing cookie gets the
 # same 401 as a bad one. Named after the contract's `session` security scheme.
@@ -29,7 +26,11 @@ _session_cookie = APIKeyCookie(name=COOKIE_NAME, scheme_name="session", auto_err
 
 
 def utc_now() -> datetime:
-    """The time session validity is judged at. A dependency, so tests can move the clock."""
+    """The time session validity is judged at. A dependency, so tests can move the clock.
+
+    `created_at` and the first `last_used_at` come from the database clock (server defaults), so
+    app and database clocks are assumed to agree; skew moves the 7- and 30-day edges by as much.
+    """
     return datetime.now(UTC)
 
 
@@ -61,7 +62,8 @@ async def current_session(
             Session.last_used_at > now - IDLE_LIMIT,
             Session.created_at > now - ABSOLUTE_LIMIT,
         )
-        .values(last_used_at=now)
+        # Never move last use backwards (e.g. two app instances with slightly different clocks).
+        .values(last_used_at=func.greatest(Session.last_used_at, now))
         .returning(Session.id, Session.user_id)
         .execution_options(synchronize_session=False)
     )

@@ -34,12 +34,18 @@ def _email() -> str:
     return f"ana-{uuid.uuid4().hex[:8]}@example.com"
 
 
-def _token(response: httpx.Response) -> str:
+def _set_cookie(response: httpx.Response) -> tuple["Morsel[str]", str]:
+    """The response's one `jot_session` Set-Cookie, parsed and raw."""
     headers = response.headers.get_list("set-cookie")
     assert len(headers) == 1
     cookie = SimpleCookie()
     cookie.load(headers[0])
-    return cookie["jot_session"].value
+    assert "jot_session" in cookie
+    return cookie["jot_session"], headers[0]
+
+
+def _token(response: httpx.Response) -> str:
+    return _set_cookie(response)[0].value
 
 
 async def _signup(
@@ -83,8 +89,13 @@ async def _logout(client: httpx.AsyncClient, token: str | None) -> httpx.Respons
     )
 
 
-async def _session(db_session: AsyncSession, token: str) -> Session:
-    token_hash = hashlib.sha256(token.encode()).digest()
+def _hash(token: str) -> bytes:
+    # Hashed here, not with sessions.hash_token, so the test checks the stored format itself.
+    return hashlib.sha256(token.encode()).digest()
+
+
+async def _session_row(db_session: AsyncSession, token: str) -> Session:
+    token_hash = _hash(token)
     db_session.expire_all()  # read what the app committed, not a cached copy
     result = await db_session.execute(select(Session).where(Session.token_hash == token_hash))
     return result.scalar_one()
@@ -102,8 +113,9 @@ async def _set_session_times(
         values["created_at"] = created_at
     if last_used_at is not None:
         values["last_used_at"] = last_used_at
-    token_hash = hashlib.sha256(token.encode()).digest()
-    await db_session.execute(update(Session).where(Session.token_hash == token_hash).values(values))
+    await db_session.execute(
+        update(Session).where(Session.token_hash == _hash(token)).values(values)
+    )
     await db_session.commit()
 
 
@@ -156,7 +168,7 @@ async def test_every_reason_for_401_gets_the_same_response(
     assert (await _logout(client, revoked)).status_code == 204
     _, idle = await _signup(client)
     _, old = await _signup(client)
-    now = (await _session(db_session, old)).created_at
+    now = (await _session_row(db_session, old)).created_at
     await _set_session_times(db_session, idle, last_used_at=now - SEVEN_DAYS)
     await _set_session_times(db_session, old, created_at=now - THIRTY_DAYS, last_used_at=now)
     clock.now = now
@@ -187,22 +199,37 @@ async def test_each_authenticated_request_updates_last_used_at(
     client: httpx.AsyncClient, db_session: AsyncSession, clock: Clock
 ) -> None:
     _, token = await _signup(client)
-    created = await _session(db_session, token)
+    created = await _session_row(db_session, token)
     later = created.last_used_at + timedelta(days=2, hours=3)
     clock.now = later
 
     assert (await _me(client, token)).status_code == 200
 
-    session = await _session(db_session, token)
+    session = await _session_row(db_session, token)
     assert session.last_used_at == later
     assert session.created_at == created.created_at
+
+
+async def test_last_used_at_never_moves_backwards(
+    client: httpx.AsyncClient, db_session: AsyncSession, clock: Clock
+) -> None:
+    """A request judged at an earlier time (e.g. another app instance) keeps the later use."""
+    _, token = await _signup(client)
+    last_used = (await _session_row(db_session, token)).last_used_at
+    clock.now = last_used + timedelta(days=3)
+    assert (await _me(client, token)).status_code == 200
+
+    clock.now = last_used + timedelta(days=1)
+    assert (await _me(client, token)).status_code == 200
+
+    assert (await _session_row(db_session, token)).last_used_at == last_used + timedelta(days=3)
 
 
 async def test_session_idle_for_seven_days_is_refused(
     client: httpx.AsyncClient, db_session: AsyncSession, clock: Clock
 ) -> None:
     _, token = await _signup(client)
-    last_used = (await _session(db_session, token)).last_used_at
+    last_used = (await _session_row(db_session, token)).last_used_at
 
     clock.now = last_used + SEVEN_DAYS
     expired = await _me(client, token)
@@ -210,14 +237,14 @@ async def test_session_idle_for_seven_days_is_refused(
     assert expired.status_code == 401
     assert expired.json() == UNAUTHENTICATED
     # A refused request does not count as use.
-    assert (await _session(db_session, token)).last_used_at == last_used
+    assert (await _session_row(db_session, token)).last_used_at == last_used
 
 
 async def test_session_used_just_inside_seven_days_is_accepted(
     client: httpx.AsyncClient, db_session: AsyncSession, clock: Clock
 ) -> None:
     _, token = await _signup(client)
-    last_used = (await _session(db_session, token)).last_used_at
+    last_used = (await _session_row(db_session, token)).last_used_at
 
     clock.now = last_used + SEVEN_DAYS - TICK
 
@@ -228,7 +255,7 @@ async def test_use_keeps_a_session_alive_past_seven_days(
     client: httpx.AsyncClient, db_session: AsyncSession, clock: Clock
 ) -> None:
     _, token = await _signup(client)
-    start = (await _session(db_session, token)).last_used_at
+    start = (await _session_row(db_session, token)).last_used_at
 
     for day in (6, 12, 18):
         clock.now = start + timedelta(days=day)
@@ -239,7 +266,7 @@ async def test_session_is_refused_thirty_days_after_sign_in_despite_use(
     client: httpx.AsyncClient, db_session: AsyncSession, clock: Clock
 ) -> None:
     _, token = await _signup(client)
-    created_at = (await _session(db_session, token)).created_at
+    created_at = (await _session_row(db_session, token)).created_at
 
     # Used every 6 days, so never idle for 7.
     for day in (6, 12, 18, 24, 29):
@@ -256,15 +283,6 @@ async def test_session_is_refused_thirty_days_after_sign_in_despite_use(
 
 
 # --- FR-008 / US1 scenario 5: logout ------------------------------------------------------
-
-
-def _set_cookie(response: httpx.Response) -> tuple["Morsel[str]", str]:
-    headers = response.headers.get_list("set-cookie")
-    assert len(headers) == 1
-    cookie = SimpleCookie()
-    cookie.load(headers[0])
-    assert "jot_session" in cookie
-    return cookie["jot_session"], headers[0]
 
 
 async def test_logout_returns_204_and_clears_the_cookie(client: httpx.AsyncClient) -> None:
@@ -296,26 +314,31 @@ async def test_logout_clears_a_secure_cookie_with_secure(secure_client: httpx.As
     assert int(morsel["max-age"]) == 0
 
 
-async def test_logout_revokes_the_session_and_its_cookie_then_gets_401(
+async def test_logout_sets_revoked_at(
     client: httpx.AsyncClient, db_session: AsyncSession, clock: Clock
 ) -> None:
     _, token = await _signup(client)
-    now = (await _session(db_session, token)).last_used_at + timedelta(minutes=5)
+    now = (await _session_row(db_session, token)).last_used_at + timedelta(minutes=5)
     clock.now = now
 
     assert (await _logout(client, token)).status_code == 204
 
-    assert (await _session(db_session, token)).revoked_at == now
-    me = await _me(client, token)
-    assert me.status_code == 401
-    assert me.json() == UNAUTHENTICATED
-    again = await _logout(client, token)
-    assert again.status_code == 401
-    assert again.json() == UNAUTHENTICATED
+    assert (await _session_row(db_session, token)).revoked_at == now
+
+
+@pytest.mark.parametrize("path", ["/api/me", "/api/auth/logout"])
+async def test_the_old_cookie_gets_401_after_logout(client: httpx.AsyncClient, path: str) -> None:
+    _, token = await _signup(client)
+    assert (await _logout(client, token)).status_code == 204
+
+    response = await (_me(client, token) if path == "/api/me" else _logout(client, token))
+
+    assert response.status_code == 401
+    assert response.json() == UNAUTHENTICATED
 
 
 async def test_a_second_session_still_works_after_the_first_logs_out(
-    client: httpx.AsyncClient, db_session: AsyncSession
+    client: httpx.AsyncClient,
 ) -> None:
     user, first = await _signup(client)
     second = await _login(client, user["email"])
@@ -326,20 +349,21 @@ async def test_a_second_session_still_works_after_the_first_logs_out(
     me = await _me(client, second)
     assert me.status_code == 200
     assert me.json()["id"] == user["id"]
-    assert (await _session(db_session, second)).revoked_at is None
 
 
-async def test_logout_without_a_valid_session_is_401(client: httpx.AsyncClient) -> None:
-    for token in (None, "not-a-real-token"):
-        response = await _logout(client, token)
+@pytest.mark.parametrize("token", [None, "not-a-real-token"], ids=["no-cookie", "unknown"])
+async def test_logout_without_a_valid_session_is_401(
+    client: httpx.AsyncClient, token: str | None
+) -> None:
+    response = await _logout(client, token)
 
-        assert response.status_code == 401
-        assert response.json() == UNAUTHENTICATED
-        assert "set-cookie" not in response.headers
+    assert response.status_code == 401
+    assert response.json() == UNAUTHENTICATED
+    assert "set-cookie" not in response.headers
 
 
 async def test_logout_from_another_origin_is_403_and_keeps_the_session(
-    client: httpx.AsyncClient, db_session: AsyncSession
+    client: httpx.AsyncClient,
 ) -> None:
     _, token = await _signup(client)
     client.cookies.clear()
@@ -352,7 +376,6 @@ async def test_logout_from_another_origin_is_403_and_keeps_the_session(
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "forbidden_origin"
-    assert (await _session(db_session, token)).revoked_at is None
     assert (await _me(client, token)).status_code == 200
 
 
@@ -371,4 +394,4 @@ async def test_session_token_is_not_logged(
         await _me(client, token)
 
     assert token not in caplog.text
-    assert hashlib.sha256(token.encode()).hexdigest() not in caplog.text
+    assert _hash(token).hex() not in caplog.text
