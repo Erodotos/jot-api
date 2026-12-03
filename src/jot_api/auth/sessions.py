@@ -1,4 +1,4 @@
-"""Issuing server-side sessions and the `jot_session` cookie (ADR 0005, FR-006).
+"""Issuing and revoking server-side sessions and the `jot_session` cookie (ADR 0005, FR-006).
 
 The cookie carries a random token; the database stores only its SHA-256, so a database leak
 does not hand out working sessions.
@@ -7,8 +7,10 @@ does not hand out working sessions.
 import hashlib
 import secrets
 import uuid
+from datetime import datetime
 
 from fastapi import Response
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jot_api.auth.models import Session
@@ -41,4 +43,19 @@ def set_session_cookie(response: Response, token: str, *, secure: bool) -> None:
         secure=secure,
         httponly=True,
         samesite="lax",
+    )
+
+
+def clear_session_cookie(response: Response, *, secure: bool) -> None:
+    """Expire the cookie, with the attributes it was set with so the browser drops that one."""
+    response.delete_cookie(COOKIE_NAME, path="/", secure=secure, httponly=True, samesite="lax")
+
+
+async def revoke_session(db: AsyncSession, session_id: uuid.UUID, now: datetime) -> None:
+    """Mark one session revoked (caller commits). Other sessions of the user are untouched."""
+    await db.execute(
+        update(Session)
+        .where(Session.id == session_id, Session.revoked_at.is_(None))
+        .values(revoked_at=now)
+        .execution_options(synchronize_session=False)
     )

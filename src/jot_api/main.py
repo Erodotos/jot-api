@@ -15,6 +15,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.dependency_overrides[get_settings] = lambda: settings
     errors.install(app, lambda: (settings or get_settings()).app_origins)
     app.include_router(auth_routes.router)
+    app.include_router(auth_routes.me_router)
     return app
 
 
