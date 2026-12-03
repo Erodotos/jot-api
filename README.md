@@ -26,6 +26,29 @@ New migration: `uv run alembic revision --autogenerate -m "<what>"`, then review
 file. Register a new models module in `src/jot_api/models.py` so autogenerate sees it;
 `tests/test_migrations.py` fails if migrations and models drift apart.
 
+## Run the whole stack
+`compose.yaml` starts Postgres 16 (`db`), this API (`api`, migrated on start) and the web app
+(`web`). Clone the repos side by side:
+```
+jot/
+  jot-api/    # this repo
+  jot-web/    # https://github.com/Erodotos/jot-web
+```
+```bash
+cd jot-api
+docker compose up --build    # then open http://localhost:8080
+docker compose down          # add -v to also drop the database volume (db-data)
+```
+- The image's start command runs `alembic upgrade head` and then uvicorn, so restarts on an
+  already-migrated database are fine.
+- `web` builds from `../jot-web`; set `JOT_WEB_DIR=/path/to/jot-web` if it lives elsewhere.
+- The web container serves the SPA on :8080 and proxies `/api/` to `api:8000`. The API is not
+  published to the host, and neither is Postgres (so it never clashes with a local one on 5432).
+- Dev-only defaults (`jot`/`jot` database credentials, `APP_ORIGINS=http://localhost:8080`,
+  `COOKIE_SECURE=false` for plain HTTP) live in `compose.yaml`; `POSTGRES_USER`,
+  `POSTGRES_PASSWORD`, `POSTGRES_DB` and `APP_ORIGINS` can be overridden from `.env`.
+  No secrets are committed.
+
 ## API contract
 `CONTRACT_REF` pins the commit of `Erodotos/jot-planning` whose `docs/openapi.yaml` this API
 implements. `tests/contract/test_openapi.py` compares the app's paths, methods and response

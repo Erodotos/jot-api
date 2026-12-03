@@ -1,0 +1,40 @@
+# Local stack: Postgres, the API (migrated on start) and the web app on http://localhost:8080.
+# Dev-only values; copy .env.example to .env to override the defaults below.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-jot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jot}
+      POSTGRES_DB: ${POSTGRES_DB:-jot}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # No published port: the API reaches it on the compose network.
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jot}:${POSTGRES_PASSWORD:-jot}@db:5432/${POSTGRES_DB:-jot}
+      APP_ORIGINS: ${APP_ORIGINS:-http://localhost:8080}
+      # Plain HTTP locally only.
+      COOKIE_SECURE: "false"
+    # Not published: the web container proxies /api/ to http://api:8000.
+
+  web:
+    # Repos side by side; override with JOT_WEB_DIR when jot-web lives elsewhere.
+    build: ${JOT_WEB_DIR:-../jot-web}
+    depends_on:
+      - api
+    ports:
+      - "8080:80"
+
+volumes:
+  db-data:
