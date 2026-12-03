@@ -22,11 +22,12 @@ ErrorCode = Literal[
     "unauthenticated",
     "not_found",
     "forbidden_origin",
+    "internal_error",
 ]
 
 _STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
-# Statuses the contract names a code for. Statuses the contract never returns (405, 500, ...)
+# Statuses the contract names a code for. Statuses the contract never returns (405, ...)
 # fall back to their snake_cased HTTP reason phrase, or `http_error` for non-standard ones.
 _CODE_FOR_STATUS: dict[int, str] = {
     HTTPStatus.UNAUTHORIZED: "unauthenticated",
@@ -107,7 +108,8 @@ async def _http_error(_: Request, raised: Exception) -> Response:
 
 
 async def _unhandled_error(_: Request, __: Exception) -> Response:
-    return error_response(500, "internal_server_error", "Internal server error.")
+    code: ErrorCode = "internal_error"
+    return error_response(500, code, "Internal server error.")
 
 
 def _is_json(content_type: str | None) -> bool:
