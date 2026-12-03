@@ -7,12 +7,13 @@ from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Depends, Response
 from pydantic import AfterValidator, BaseModel, Field, SecretStr
 from pydantic_core import PydanticCustomError
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from jot_api.auth.models import User
-from jot_api.auth.passwords import hash_password
+from jot_api.auth.passwords import DUMMY_HASH, hash_password, verify_password
 from jot_api.auth.sessions import create_session, set_session_cookie
 from jot_api.config import Settings, get_settings
 from jot_api.db import get_session
@@ -21,6 +22,8 @@ from jot_api.errors import ApiError
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 INVALID_EMAIL = "Enter a valid email address."
+# The one message for every failed login: unknown email and wrong password alike (FR-005).
+INVALID_CREDENTIALS = "Email or password is incorrect."
 # Constraint names from the naming convention in db.py.
 _EMAIL_UNIQUE = "uq_users_email"
 _EMAIL_NORMALIZED = "ck_users_email_normalized"
@@ -88,5 +91,30 @@ async def signup(
                 422, "validation_failed", "Request validation failed.", {"email": INVALID_EMAIL}
             ) from None
         raise
+    set_session_cookie(response, token, secure=settings.cookie_secure)
+    return UserOut(id=user.id, email=user.email)
+
+
+@router.post(
+    "/login",
+    response_model=UserOut,
+    responses={401: {"description": "invalid_credentials."}},
+)
+async def login(
+    credentials: Credentials, response: Response, db: DbSession, settings: AppSettings
+) -> UserOut:
+    """Sign in with email and password, as a new session (FR-005, US1 scenarios 3-4)."""
+    result = await db.execute(select(User).where(User.email == credentials.email))
+    user = result.scalar_one_or_none()
+    # Always run one argon2 verify, against a dummy hash for an unknown email, so a wrong
+    # password and an unknown email take the same time and get the same answer.
+    password_hash = user.password_hash if user is not None else DUMMY_HASH
+    password_ok = await run_in_threadpool(
+        verify_password, password_hash, credentials.password.get_secret_value()
+    )
+    if user is None or not password_ok:
+        raise ApiError(401, "invalid_credentials", INVALID_CREDENTIALS)
+    token = create_session(db, user.id)
+    await db.commit()
     set_session_cookie(response, token, secure=settings.cookie_secure)
     return UserOut(id=user.id, email=user.email)

@@ -2,8 +2,6 @@
 
 import hashlib
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from http.cookies import SimpleCookie
 from typing import Any
 
@@ -14,58 +12,17 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jot_api.auth.models import Session, User
-from jot_api.config import Settings
-from jot_api.db import create_engine, create_sessionmaker, get_session
-from jot_api.main import create_app
 
 pytestmark = pytest.mark.anyio
 
-ORIGIN = "http://localhost:8080"
-HEADERS = {"Origin": ORIGIN}
+# `client` and `secure_client` come from tests/conftest.py, whose app allows this origin.
+HEADERS = {"Origin": "http://localhost:8080"}
 PASSWORD = "correct horse battery"  # noqa: S105 - test fixture value
 THIRTY_DAYS = 30 * 24 * 60 * 60
 
 
 def _email(prefix: str = "ana") -> str:
     return f"{prefix}-{uuid.uuid4().hex[:8]}@example.com"
-
-
-@asynccontextmanager
-async def _app_client(database_url: str, cookie_secure: bool) -> AsyncIterator[httpx.AsyncClient]:
-    """A client for an app on the test database, with COOKIE_SECURE set as given."""
-    settings = Settings(
-        _env_file=None,  # type: ignore[call-arg]
-        database_url=database_url,
-        app_origins=[ORIGIN],
-        cookie_secure=cookie_secure,
-    )
-    app = create_app(settings)
-    engine = create_engine(database_url)
-    make_session = create_sessionmaker(engine)
-
-    async def session_override() -> AsyncIterator[AsyncSession]:
-        async with make_session() as session:
-            yield session
-
-    app.dependency_overrides[get_session] = session_override
-    transport = httpx.ASGITransport(app=app)
-    try:
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            yield client
-    finally:
-        await engine.dispose()
-
-
-@pytest.fixture
-async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
-    async with _app_client(database_url, cookie_secure=False) as client:
-        yield client
-
-
-@pytest.fixture
-async def secure_client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
-    async with _app_client(database_url, cookie_secure=True) as client:
-        yield client
 
 
 async def _signup(client: httpx.AsyncClient, email: str, password: str = PASSWORD) -> Any:
