@@ -228,6 +228,6 @@ def test_unhandled_exception_is_500_without_internals(client: TestClient) -> Non
 
     assert response.status_code == 500
     assert response.json() == {
-        "error": {"code": "internal_server_error", "message": "Internal server error."}
+        "error": {"code": "internal_error", "message": "Internal server error."}
     }
     assert "secret" not in response.text
