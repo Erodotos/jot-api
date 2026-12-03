@@ -60,3 +60,17 @@ jobs:
         run: uv run alembic upgrade head
       - name: Test
         run: make test
+      # Compose smoke: the whole stack from one command, and data surviving a restart.
+      # Kept inside `check` (the only required check), after the tests.
+      - name: Check out jot-web beside jot-api
+        run: git clone -q --depth 1 https://github.com/Erodotos/jot-web.git ../jot-web
+      - name: Compose up
+        run: docker compose up -d --build
+      - name: Compose smoke test
+        run: scripts/smoke.sh
+      - name: Compose logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+      - name: Compose down
+        if: always()
+        run: docker compose down -v
