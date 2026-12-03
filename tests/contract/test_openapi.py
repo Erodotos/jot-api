@@ -39,8 +39,6 @@ class Operation(NamedTuple):
 
 # Contract operations the app does not serve yet. Remove each one as its route lands.
 PENDING: set[Operation] = {
-    Operation("GET", "/notes"),
-    Operation("POST", "/notes"),
     Operation("GET", "/notes/{id}"),
     Operation("PUT", "/notes/{id}"),
 }
