@@ -44,6 +44,9 @@ docker compose down          # add -v to also drop the database volume (db-data)
 - `web` builds from `../jot-web`; set `JOT_WEB_DIR=/path/to/jot-web` if it lives elsewhere.
 - The web container serves the SPA on :8080 and proxies `/api/` to `api:8000`. The API is not
   published to the host, and neither is Postgres (so it never clashes with a local one on 5432).
+- `scripts/smoke.sh` checks a running stack end to end (sign up, notes, logout, restart, data
+  and migrations). CI runs it in the `check` job; locally run `docker compose up -d --build`
+  first (needs `curl` and `jq`).
 - Dev-only defaults (`jot`/`jot` database credentials, `APP_ORIGINS=http://localhost:8080`,
   `COOKIE_SECURE=false` for plain HTTP) live in `compose.yaml`; `POSTGRES_USER`,
   `POSTGRES_PASSWORD`, `POSTGRES_DB` and `APP_ORIGINS` can be overridden from `.env`.
