@@ -25,7 +25,7 @@ SUMMARY_KEYS = {"id", "title", "version", "updated_at"}
 UNAUTHENTICATED = {"error": {"code": "unauthenticated", "message": "Not signed in."}}
 
 
-class User:
+class Caller:
     """A signed-up user and their session token, which each request sends explicitly."""
 
     def __init__(self, user_id: str, token: str) -> None:
@@ -37,7 +37,7 @@ class User:
         return {"Cookie": f"jot_session={self.token}"}
 
 
-async def _signup(client: httpx.AsyncClient) -> User:
+async def _signup(client: httpx.AsyncClient) -> Caller:
     client.cookies.clear()
     response = await client.post(
         "/api/auth/signup",
@@ -47,28 +47,28 @@ async def _signup(client: httpx.AsyncClient) -> User:
     assert response.status_code == 201
     token = response.cookies["jot_session"]
     client.cookies.clear()
-    return User(response.json()["id"], token)
+    return Caller(response.json()["id"], token)
 
 
-async def _create(client: httpx.AsyncClient, user: User | None, payload: Any) -> httpx.Response:
+async def _create(client: httpx.AsyncClient, user: Caller | None, payload: Any) -> httpx.Response:
     client.cookies.clear()
     cookie = user.cookie if user is not None else {}
     return await client.post("/api/notes", headers={**HEADERS, **cookie}, json=payload)
 
 
-async def _create_ok(client: httpx.AsyncClient, user: User, title: str, body: str = "") -> str:
+async def _create_ok(client: httpx.AsyncClient, user: Caller, title: str, body: str = "") -> str:
     response = await _create(client, user, {"title": title, "body": body})
     assert response.status_code == 201, response.text
     note_id: str = response.json()["id"]
     return note_id
 
 
-async def _list(client: httpx.AsyncClient, user: User | None) -> httpx.Response:
+async def _list(client: httpx.AsyncClient, user: Caller | None) -> httpx.Response:
     client.cookies.clear()
     return await client.get("/api/notes", headers=user.cookie if user is not None else {})
 
 
-async def _list_ids(client: httpx.AsyncClient, user: User) -> list[str]:
+async def _list_ids(client: httpx.AsyncClient, user: Caller) -> list[str]:
     response = await _list(client, user)
     assert response.status_code == 200
     return [item["id"] for item in response.json()["items"]]
@@ -353,7 +353,7 @@ async def test_create_without_a_session_is_401_and_stores_nothing(
 async def test_create_with_an_expired_or_unknown_session_is_401(
     client: httpx.AsyncClient,
 ) -> None:
-    stranger = User(str(uuid.uuid4()), "not-a-real-token")
+    stranger = Caller(str(uuid.uuid4()), "not-a-real-token")
 
     assert (await _create(client, stranger, {"title": "x", "body": ""})).status_code == 401
     assert (await _list(client, stranger)).status_code == 401

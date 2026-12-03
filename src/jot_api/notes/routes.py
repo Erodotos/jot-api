@@ -41,9 +41,10 @@ class NoteCreate(BaseModel):
 
     @model_validator(mode="after")
     def _not_empty(self) -> Self:
-        # data-model.md: a note whose trimmed title and body are both empty is refused. The
-        # title is stored as sent; trimming only decides emptiness. A whole-model error has no
-        # field of its own, so the error handler reports it under `body` (the request body).
+        # data-model.md: a note with both title and body empty (after trimming the title) is
+        # refused. The title is stored as sent; trimming only decides emptiness. A whole-model
+        # error has no field of its own, so the error handler reports it under `body` (the
+        # request body).
         if not self.title.strip() and not self.body:
             raise PydanticCustomError("value_error", EMPTY_NOTE)
         return self

@@ -58,6 +58,16 @@ which also enforces that form. Routes read settings through `Depends(get_setting
 (`db.get_session`) still uses the environment's `DATABASE_URL`, so tests override `get_session`
 too (see `tests/integration/test_signup.py`).
 
+## Notes
+`src/jot_api/notes/` holds the `notes` table and `/api/notes`. Every notes route takes
+`CallerSession`, and every query filters on `owner_id` = the caller's user: never load a note by
+id alone. The list is ordered `updated_at desc, id desc`, served by the
+`(owner_id, updated_at desc)` index. The API checks the data-model.md limits (title at most 200
+characters, body at most 100,000), and the database also enforces them, along with
+`version >= 1`. A note whose trimmed title and body are both empty is refused with
+`422 validation_failed`, reported under the `body` field. The title is stored as sent. Text
+containing U+0000 is refused with `422`, because Postgres `text` cannot store it.
+
 ## Contributing
 Work happens through issues labeled `ready-for-agent`. See `CLAUDE.md` for the rules agents and
 people follow, and the planning repo's `ONBOARDING.md` for the whole flow.

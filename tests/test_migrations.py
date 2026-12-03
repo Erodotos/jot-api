@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from jot_api.db import create_engine
 from jot_api.models import Base
 
-AUTH_TABLES = {"users", "sessions", "notes"}
+APP_TABLES = {"users", "sessions", "notes"}
 
 
 def _inspect[T](config: Config, work: Callable[[Connection], T]) -> T:
@@ -45,13 +45,13 @@ def test_upgrade_downgrade_upgrade_succeeds(unmigrated_alembic_config: Config) -
     config = unmigrated_alembic_config
 
     command.upgrade(config, "head")
-    assert AUTH_TABLES <= _inspect(config, _tables)
+    assert APP_TABLES <= _inspect(config, _tables)
 
     command.downgrade(config, "base")
-    assert AUTH_TABLES.isdisjoint(_inspect(config, _tables))
+    assert APP_TABLES.isdisjoint(_inspect(config, _tables))
 
     command.upgrade(config, "head")
-    assert AUTH_TABLES <= _inspect(config, _tables)
+    assert APP_TABLES <= _inspect(config, _tables)
 
 
 def test_migrations_match_the_models(unmigrated_alembic_config: Config) -> None:

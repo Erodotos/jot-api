@@ -16,6 +16,12 @@ class Note(Base):
     """A user's note. Version starts at 1; every successful save adds 1 and sets updated_at."""
 
     __tablename__ = "notes"
+    __table_args__ = (
+        # The API validates these first; the database refuses anything that slips past.
+        CheckConstraint(f"char_length(title) <= {TITLE_MAX}", name="title_length"),
+        CheckConstraint(f"char_length(body) <= {BODY_MAX}", name="body_length"),
+        CheckConstraint("version >= 1", name="version_positive"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
@@ -25,13 +31,6 @@ class Note(Base):
     version: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-    __table_args__ = (
-        # The API validates these first; the database refuses anything that slips past.
-        CheckConstraint(f"char_length(title) <= {TITLE_MAX}", name="title_length"),
-        CheckConstraint(f"char_length(body) <= {BODY_MAX}", name="body_length"),
-        CheckConstraint("version >= 1", name="version_positive"),
-    )
 
     def __repr__(self) -> str:
         return f"Note(id={self.id!r}, owner_id={self.owner_id!r}, version={self.version!r})"
