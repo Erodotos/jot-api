@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from jot_api import errors
 from jot_api.auth import routes as auth_routes
 from jot_api.config import Settings, get_settings
+from jot_api.notes import routes as notes_routes
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -16,6 +17,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     errors.install(app, lambda: (settings or get_settings()).app_origins)
     app.include_router(auth_routes.router)
     app.include_router(auth_routes.me_router)
+    app.include_router(notes_routes.router)
     return app
 
 
